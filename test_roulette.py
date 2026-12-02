@@ -28,9 +28,10 @@ class RouletteTests(unittest.TestCase):
         self.path = Path(__file__).parent / f".roulette-test-{uuid.uuid4().hex}.yaml"
         self.addCleanup(lambda: self.path.unlink(missing_ok=True))
 
-    def test_three_completed_turns_before_winner_is_eligible(self):
+    def test_seven_completed_turns_before_winner_is_eligible(self):
+        self.prefs["names"] = [person(name) for name in "ABCDEFGH"]
         state = roulette.commit_winner(self.prefs, "A")
-        for winner in "BCD":
+        for winner in "BCDEFGH":
             self.assertNotIn("A", roulette.eligible(state["names"]))
             state = roulette.commit_winner(state, winner)
         self.assertIn("A", roulette.eligible(state["names"]))
@@ -81,7 +82,7 @@ class RouletteTests(unittest.TestCase):
             invalid[key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 roulette.validate_prefs(invalid)
-        for field, value in [("enabled", 1), ("cooldown", True), ("cooldown", 4)]:
+        for field, value in [("enabled", 1), ("cooldown", True), ("cooldown", 8)]:
             invalid = copy.deepcopy(state)
             invalid["names"][0][field] = value
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
@@ -139,7 +140,8 @@ class RouletteTests(unittest.TestCase):
             self.assertIn("A", roulette.eligible(app.prefs["names"]))
             app.cooldown_button.invoke()
             self.assertNotIn("A", roulette.eligible(app.prefs["names"]))
-            self.assertEqual(app.cool_items[0]["cooldown"], 3)
+            self.assertEqual(app.cool_items[0]["cooldown"], 7)
+            self.assertIn("7 turns", app.status.get())
             self.assertIsNone(app.prefs["last_winner"])
             self.assertEqual(roulette.load_prefs(self.path), app.prefs)
             app.cool_list.selection_set(0)

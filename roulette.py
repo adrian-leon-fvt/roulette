@@ -19,6 +19,7 @@ import yaml
 PREFS_PATH = Path(__file__).resolve().with_name("prefs.yml")
 if not PREFS_PATH.exists() and PREFS_PATH.with_suffix(".yaml").exists():
     PREFS_PATH = PREFS_PATH.with_suffix(".yaml")
+COOLDOWN_TURNS = 7
 SCHEMES = {
     "Bright": ("#f8cbad", "#ffe699", "#a9d18e", "#9dc3e6", "#d9b3e6", "#f4b6c2"),
     "Ocean": ("#a9d6e5", "#89c2d9", "#b8e0d2", "#c5d5ea", "#d7e3fc"),
@@ -48,8 +49,9 @@ def validate_prefs(prefs):
         if (not isinstance(name, str) or not name or name != name.strip()
                 or any(c in name for c in "\r\n") or name.casefold() in seen):
             raise ValueError("Names must be nonempty, single-line and unique ignoring case.")
-        if type(enabled) is not bool or type(cooldown) is not int or not 0 <= cooldown <= 3:
-            raise ValueError("Enabled must be boolean and cooldown must be 0–3.")
+        if (type(enabled) is not bool or type(cooldown) is not int
+                or not 0 <= cooldown <= COOLDOWN_TURNS):
+            raise ValueError(f"Enabled must be boolean and cooldown must be 0–{COOLDOWN_TURNS}.")
         seen.add(name.casefold())
     if not valid_duration(prefs["duration"]):
         raise ValueError("Duration must be a positive finite number of seconds.")
@@ -126,7 +128,7 @@ def commit_winner(prefs, winner, timestamp=None, source="System randomness"):
     for item in result["names"]:
         item["cooldown"] = max(0, item["cooldown"] - 1)
         if item["name"] == winner:
-            item["cooldown"] = 3
+            item["cooldown"] = COOLDOWN_TURNS
     result["last_winner"] = winner
     result["last_run"] = timestamp or datetime.datetime.now().astimezone().isoformat()
     result["last_source"] = source
@@ -363,9 +365,9 @@ class Roulette:
             self.status.set("Select a name to send to cooldown.")
             return
         updated = copy.deepcopy(self.prefs)
-        next(item for item in updated["names"] if item["name"] == name)["cooldown"] = 3
+        next(item for item in updated["names"] if item["name"] == name)["cooldown"] = COOLDOWN_TURNS
         if self.save_change(updated, True):
-            self.status.set("Name sent to cooldown for 3 turns.")
+            self.status.set(f"Name sent to cooldown for {COOLDOWN_TURNS} turns.")
 
     def return_to_wheel(self):
         if self.busy:

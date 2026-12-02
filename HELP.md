@@ -14,9 +14,9 @@ activation needed. See [README.md](README.md) for platform requirements.
 
 Add names, enable those participating, choose spin duration in seconds and
 colours, then spin. Duration defaults to 3 seconds and accepts decimals.
-Winners sit in **Cooldown** for three subsequent completed spins.
+Winners sit in **Cooldown** for seven subsequent completed spins.
 **Return to wheel** puts someone back immediately and clears their counter.
-Select anyone in Names and choose **Send to cooldown** to start a three-turn
+Select anyone in Names and choose **Send to cooldown** to start a seven-turn
 cooldown manually, without picking them as a winner.
 If no one can participate, enable or return someone; blocked spins do not
 count as turns.

@@ -27,10 +27,10 @@ No API key or network connection is needed.
 ## Names and cooldown
 
 - Add one name per line; remove unwanted names or disable them without deleting.
-- Each winner moves into **Cooldown** for the next **three completed spins**.
+- Each winner moves into **Cooldown** for the next **seven completed spins**.
   Remaining turns appear beside their name.
 - **Return to wheel** clears that person's cooldown immediately.
-- **Send to cooldown** moves any selected name out of the wheel for three turns,
+- **Send to cooldown** moves any selected name out of the wheel for seven turns,
   without requiring a win. You can return them whenever you choose.
 - Manually disabled names stay disabled until enabled.
 - Failed or blocked spins do not advance cooldowns. If everyone is cooling
