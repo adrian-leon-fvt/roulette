@@ -3,21 +3,15 @@
 import copy
 import ctypes
 import datetime
-import json
 import math
 import os
 from pathlib import Path
-import queue
-import re
 import secrets
 import sys
 import tempfile
-import threading
 import time
 import tkinter as tk
 from tkinter import font, messagebox, ttk
-import urllib.error
-import urllib.request
 
 import yaml
 
@@ -125,7 +119,7 @@ def eligible(names):
     return [item["name"] for item in names if item["enabled"] and item["cooldown"] == 0]
 
 
-def commit_winner(prefs, winner, timestamp=None, source="Quantum randomness (QRNG)"):
+def commit_winner(prefs, winner, timestamp=None, source="System randomness"):
     if winner not in eligible(prefs["names"]):
         raise ValueError("Winner is not eligible.")
     result = copy.deepcopy(prefs)
@@ -142,92 +136,6 @@ def commit_winner(prefs, winner, timestamp=None, source="Quantum randomness (QRN
 def enable_name(item):
     item["enabled"] = True
     item["cooldown"] = 0
-
-
-def read_token():
-    token = os.environ.get("QRNG_TOKEN", "").strip()
-    if token:
-        return token
-    path = Path.home() / ".env"
-    try:
-        with path.open(encoding="utf-8") as file:
-            for line in file:
-                match = re.match(r"^\s*(?:export\s+)?QRNG_TOKEN\s*=\s*(.*?)\s*$", line)
-                if match:
-                    value = match.group(1).strip()
-                    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                        value = value[1:-1]
-                    return value
-    except FileNotFoundError:
-        pass
-    except (OSError, UnicodeError) as exc:
-        raise ValueError("Cannot read QRNG_TOKEN from home .env.") from exc
-    return ""
-
-
-def qrng_choice(count, token):
-    if type(count) is not int or count < 1:
-        raise ValueError("No eligible names.")
-    if not token:
-        raise ValueError("Set QRNG_TOKEN in the environment or home .env.")
-    size = max(1, ((count - 1).bit_length() + 7) // 8)
-    if size > 64:
-        raise ValueError("Too many eligible names.")
-    limit = (1 << (size * 8)) // count * count
-    for _ in range(32):
-        request = urllib.request.Request(
-            f"https://qrngapi.com/api/random?bytes={size}&format=hex",
-            headers={"X-API-Key": token, "Accept": "application/json"})
-        try:
-            with urllib.request.urlopen(request, timeout=10) as response:
-                data = json.loads(response.read(65537))
-        except urllib.error.HTTPError as exc:
-            raise ValueError(f"QRNG service returned HTTP {exc.code}.") from None
-        except (OSError, ValueError, UnicodeError) as exc:
-            raise ValueError("QRNG request failed or returned invalid JSON.") from None
-        if isinstance(data, dict):
-            provenance = data.get("provenance")
-            if (data.get("fallbackUsed") is True
-                    or (isinstance(provenance, dict) and provenance.get("fallbackUsed") is True)
-                    or data.get("method") == "simulator" or data.get("source") == "simulator"):
-                raise ValueError("QRNG service reported a non-quantum source.")
-            if (("bytes" in data and (type(data["bytes"]) is not int or data["bytes"] != size))
-                    or ("format" in data and data["format"] != "hex")
-                    or ("data" in data and "entropy" in data and data["data"] != data["entropy"])):
-                raise ValueError("QRNG service returned invalid entropy.")
-            value = data.get("data", data.get("entropy"))
-        else:
-            value = None
-        if (not isinstance(value, str) or len(value) != size * 2
-                or not re.fullmatch(r"[0-9a-fA-F]+", value)):
-            raise ValueError("QRNG service returned invalid entropy.")
-        number = int(value, 16)
-        if number < limit:
-            return number % count
-    raise ValueError("QRNG rejected too many samples.")
-
-
-def choose_winner(count, token):
-    """Choose an index and identify the randomness source without exposing secrets."""
-    if type(count) is not int or count < 1:
-        raise ValueError("No eligible names.")
-    if not token:
-        return secrets.randbelow(count), "System randomness (fallback: no QRNG_TOKEN)"
-    try:
-        return qrng_choice(count, token), "Quantum randomness (QRNG)"
-    except (OSError, ValueError) as exc:
-        message = str(exc)
-        if re.fullmatch(r"QRNG service returned HTTP \d{3}\.", message):
-            reason = message
-        elif message in {"QRNG request failed or returned invalid JSON.",
-                         "QRNG service returned invalid entropy.",
-                         "QRNG service reported a non-quantum source.",
-                         "QRNG rejected too many samples.",
-                         "Too many eligible names."}:
-            reason = message
-        else:
-            reason = "QRNG request failed."
-        return secrets.randbelow(count), f"System randomness (fallback: {reason})"
 
 
 def target_angle(index, count):
@@ -249,7 +157,6 @@ class Roulette:
         self.busy = False
         self.rotation = 0.0
         self.wheel_names = eligible(prefs["names"])
-        self.queue = queue.Queue()
         root.title("Name roulette")
         root.minsize(760, 580)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
@@ -521,37 +428,13 @@ class Roulette:
         if not self.change_duration():
             return
         self.set_busy(True)
-        if test:
-            self.queue.put((secrets.randbelow(len(names)), "Test run"))
-            self.poll(names, test=True)
-            return
-        self.status.set("Requesting quantum randomness…")
-
-        def worker():
-            try:
-                try:
-                    token = read_token()
-                except ValueError:
-                    self.queue.put((secrets.randbelow(len(names)),
-                                    "System randomness (fallback: cannot read QRNG_TOKEN)"))
-                    return
-                self.queue.put(choose_winner(len(names), token))
-            except Exception:
-                self.queue.put((None, "Randomness unavailable; spin not completed."))
-
-        threading.Thread(target=worker, daemon=True).start()
-        self.root.after(50, lambda: self.poll(names))
-
-    def poll(self, names, test=False):
         try:
-            index, source = self.queue.get_nowait()
-        except queue.Empty:
-            self.root.after(50, lambda: self.poll(names, test))
-            return
-        if index is None:
-            self.status.set(source)
+            index = secrets.randbelow(len(names))
+        except OSError:
+            self.status.set("Randomness unavailable; spin not completed.")
             self.set_busy(False)
             return
+        source = "Test run" if test else "System randomness"
         if not test:
             updated = commit_winner(self.prefs, names[index], source=source)
             if not self.save_change(updated):

@@ -1,6 +1,6 @@
-# Quantum Roulette
+# Name Roulette
 
-Local Python name wheel with quantum-random picks, colourful slices and a
+Local Python name wheel with system-random picks, colourful slices and a
 dedicated cooldown space. Names and preferences stay on your machine.
 
 ## Run (Windows)
@@ -19,18 +19,10 @@ installation may need the system Tk package.
 
 VS Code: **Terminal > Run Task > Run roulette**.
 
-## Quantum source
+## Randomness
 
-Uses the same service as `Shuffle-Peeps`: `https://qrngapi.com/api/random`.
-See [HELP.md](HELP.md) for QRNG account, token and setup instructions.
-Existing `Shuffle-Peeps` credentials work unchanged. Tokens are never saved
-in preferences.
-
-Only the requested byte count goes to the service, not names. Selection uses
-rejection sampling to avoid modulo bias. Without a token, or if the service
-fails, picks use operating-system randomness instead. The UI identifies
-the source and fallback reason; spins still work offline.
-HTTP requests run off the UI thread.
+Picks use Python's `secrets` module, backed by operating-system randomness.
+No API key or network connection is needed.
 
 ## Names and cooldown
 
@@ -43,8 +35,7 @@ HTTP requests run off the UI thread.
 - Manually disabled names stay disabled until enabled.
 - Failed or blocked spins do not advance cooldowns. If everyone is cooling
   down or disabled, return or enable someone before spinning.
-- **Test run** spins using local randomness without saving a winner or changing
-  cooldowns; it does not contact the QRNG service.
+- **Test run** spins without saving a winner or changing cooldowns.
 - Spin duration sets animation time in seconds (default: 3; decimals allowed);
   colour scheme changes slice colours.
 - Winners get a short confetti animation after the spin. Uncheck **Celebrate
@@ -64,4 +55,4 @@ the file to reset. Existing `prefs.yaml` files remain supported when no
 uv run python -m unittest -v
 ```
 
-Tests use mocked quantum responses, not API credits.
+Tests do not use network services.

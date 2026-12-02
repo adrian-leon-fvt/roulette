@@ -1,6 +1,4 @@
 import copy
-import io
-import json
 import os
 from pathlib import Path
 import runpy
@@ -109,49 +107,6 @@ class RouletteTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), existing)
         self.assertFalse(os.path.exists(replace.call_args.args[0]))
 
-    def test_qrng_rejection_and_request(self):
-        responses = [io.BytesIO(json.dumps({"data": value, "bytes": 1, "format": "hex"}).encode())
-                     for value in ("ff", "08")]
-        with mock.patch.object(roulette.urllib.request, "urlopen", side_effect=responses) as request:
-            self.assertEqual(roulette.qrng_choice(10, "secret"), 8)
-        self.assertEqual(request.call_count, 2)
-        self.assertEqual(request.call_args.kwargs["timeout"], 10)
-        sent = request.call_args.args[0]
-        self.assertEqual(sent.full_url, "https://qrngapi.com/api/random?bytes=1&format=hex")
-        self.assertEqual(sent.get_header("X-api-key"), "secret")
-
-    def test_fallbacks_are_visible_and_sanitized(self):
-        with mock.patch.object(roulette.secrets, "randbelow", return_value=2):
-            with mock.patch.object(roulette.urllib.request, "urlopen") as request:
-                index, source = roulette.choose_winner(3, "")
-                self.assertEqual(index, 2)
-                self.assertIn("no QRNG_TOKEN", source)
-                request.assert_not_called()
-            with mock.patch.object(roulette.urllib.request, "urlopen",
-                                   side_effect=OSError("secret")):
-                index, source = roulette.choose_winner(3, "secret")
-                self.assertEqual(index, 2)
-                self.assertIn("System randomness (fallback:", source)
-                self.assertNotIn("secret", source)
-            for entropy in (1, "0", "gg", "00ff"):
-                with self.subTest(entropy=entropy), mock.patch.object(
-                    roulette.urllib.request, "urlopen",
-                    return_value=io.BytesIO(json.dumps({"entropy": entropy}).encode())
-                ):
-                    index, source = roulette.choose_winner(3, "secret")
-                    self.assertEqual(index, 2)
-                    self.assertIn("invalid entropy", source)
-            for response in ({"data": "00", "method": "simulator"},
-                             {"data": "00", "fallbackUsed": True},
-                             {"data": "00", "bytes": True},
-                             {"data": "00", "entropy": "01"}):
-                with self.subTest(response=response), mock.patch.object(
-                    roulette.urllib.request, "urlopen",
-                    return_value=io.BytesIO(json.dumps(response).encode())
-                ):
-                    _, source = roulette.choose_winner(3, "secret")
-                    self.assertIn("System randomness (fallback:", source)
-
     def test_wheel_pointer_center(self):
         for count in (1, 2, 3, 10, 37):
             for index in range(count):
@@ -200,19 +155,29 @@ class RouletteTests(unittest.TestCase):
             self.skipTest("Tk display unavailable")
         self.addCleanup(root.destroy)
         self.prefs["names"] = [person("A"), person("B", False)]
-        with mock.patch.object(roulette, "save_prefs"):
+        save = roulette.save_prefs
+        with mock.patch.object(roulette, "save_prefs",
+                               side_effect=lambda state: save(state, self.path)):
             app = roulette.Roulette(root, self.prefs)
             root.update()
-            app.set_busy(True)
-            app.queue.put((0, "System randomness (fallback: no QRNG_TOKEN)"))
-            with mock.patch.object(root, "after"):
-                app.poll(["A"])
+            with mock.patch.object(roulette.secrets, "randbelow",
+                                   side_effect=OSError("unavailable")):
+                app.spin_button.invoke()
+            self.assertIn("Randomness unavailable", app.status.get())
+            self.assertFalse(app.busy)
+            self.assertFalse(self.path.exists())
+            with mock.patch.object(roulette.secrets, "randbelow", return_value=0) as random, \
+                 mock.patch.object(root, "after"):
+                app.spin_button.invoke()
+            random.assert_called_once_with(1)
+            self.assertEqual(roulette.load_prefs(self.path)["last_source"], "System randomness")
+            self.assertEqual(roulette.load_prefs(self.path)["last_winner"], "A")
             self.assertTrue(any(app.canvas.type(item) == "oval"
                                 for item in app.canvas.find_all()))
             self.assertEqual(app.cool_list.size(), 1)
             self.assertEqual(app.names_list.size(), 1)
             self.assertEqual(app.wheel_names, ["A"])
-            self.assertIn("fallback", app.status.get())
+            self.assertIn("System randomness", app.status.get())
             self.assertEqual(app.cool_list.cget("state"), "disabled")
             app.set_busy(False)
             app.cool_list.selection_set(0)
@@ -231,7 +196,6 @@ class RouletteTests(unittest.TestCase):
                           last_source="Earlier spin")
         before = copy.deepcopy(self.prefs)
         with mock.patch.object(roulette, "save_prefs") as save, \
-             mock.patch.object(roulette, "read_token") as token, \
              mock.patch.object(roulette.secrets, "randbelow", return_value=0), \
              mock.patch.object(roulette.time, "monotonic", side_effect=[0, 0, 100000]):
             app = roulette.Roulette(root, self.prefs)
@@ -250,7 +214,6 @@ class RouletteTests(unittest.TestCase):
             self.assertIn("Test run", app.status.get())
             self.assertFalse(app.busy)
             save.assert_not_called()
-            token.assert_not_called()
 
     def test_duration_validation_and_animation(self):
         try:
@@ -299,6 +262,7 @@ class RouletteTests(unittest.TestCase):
                 try:
                     with mock.patch.object(roulette, "animations_enabled", return_value=True), \
                          mock.patch.object(roulette, "save_prefs"), \
+                         mock.patch.object(roulette.secrets, "randbelow", return_value=0), \
                          mock.patch.object(roulette.time, "monotonic",
                                            side_effect=[0, 3, 3, 3.8, 5]):
                         app = roulette.Roulette(root, copy.deepcopy(self.prefs))
@@ -306,10 +270,8 @@ class RouletteTests(unittest.TestCase):
                         if not enabled:
                             app.celebration_check.invoke()
                         self.assertEqual(app.celebration_enabled.get(), enabled)
-                        app.set_busy(True)
-                        app.queue.put((0, "Test source"))
                         with mock.patch.object(root, "after") as after:
-                            app.poll(roulette.eligible(app.prefs["names"]))
+                            app.spin_button.invoke()
                             self.assertIn("Last winner: A", app.result.get())
                             if enabled:
                                 self.assertTrue(app.busy)
